@@ -40,20 +40,54 @@ const CTL_WRITE_MASK: u8 = 0x3f;
 
 // ---- Control-register bit helpers -----------------------------------------
 // These map directly to the bit descriptions in the MC6821 data sheet.
-
-#[inline] fn irq1_enabled(c: u8) -> bool    { c & 0x01 != 0 }
-#[inline] fn c1_low_to_high(c: u8) -> bool  { c & 0x02 != 0 }
-#[inline] fn output_selected(c: u8) -> bool { c & 0x04 != 0 }
-#[inline] fn irq2_enabled(c: u8) -> bool    { c & 0x08 != 0 }
-#[inline] fn strobe_e_reset(c: u8) -> bool  { c & 0x08 != 0 }
-#[inline] fn strobe_c1_reset(c: u8) -> bool { c & 0x08 == 0 }
-#[inline] fn c2_set(c: u8) -> bool          { c & 0x08 != 0 }
-#[inline] fn c2_low_to_high(c: u8) -> bool  { c & 0x10 != 0 }
-#[inline] fn c2_set_mode(c: u8) -> bool     { c & 0x10 != 0 }
-#[inline] fn c2_strobe_mode(c: u8) -> bool  { c & 0x10 == 0 }
-#[inline] fn c2_output(c: u8) -> bool       { c & 0x20 != 0 }
-#[inline] fn c2_input(c: u8) -> bool        { c & 0x20 == 0 }
-
+#[inline]
+fn irq1_enabled(c: u8) -> bool {
+    c & 0x01 != 0
+}
+#[inline]
+fn c1_low_to_high(c: u8) -> bool {
+    c & 0x02 != 0
+}
+#[inline]
+fn output_selected(c: u8) -> bool {
+    c & 0x04 != 0
+}
+#[inline]
+fn irq2_enabled(c: u8) -> bool {
+    c & 0x08 != 0
+}
+#[inline]
+fn strobe_e_reset(c: u8) -> bool {
+    c & 0x08 != 0
+}
+#[inline]
+fn strobe_c1_reset(c: u8) -> bool {
+    c & 0x08 == 0
+}
+#[inline]
+fn c2_set(c: u8) -> bool {
+    c & 0x08 != 0
+}
+#[inline]
+fn c2_low_to_high(c: u8) -> bool {
+    c & 0x10 != 0
+}
+#[inline]
+fn c2_set_mode(c: u8) -> bool {
+    c & 0x10 != 0
+}
+#[inline]
+fn c2_strobe_mode(c: u8) -> bool {
+    c & 0x10 == 0
+}
+#[inline]
+fn c2_output(c: u8) -> bool {
+    c & 0x20 != 0
+}
+#[inline]
+fn c2_input(c: u8) -> bool {
+    c & 0x20 == 0
+}
 // ---------------------------------------------------------------------------
 
 /// Observable outputs produced by a PIA operation.
@@ -167,25 +201,25 @@ impl Pia6821 {
     pub fn new() -> Self {
         Pia6821 {
             // Port A has internal pull-ups → pins float high when undriven.
-            in_a:  0xff,
+            in_a: 0xff,
             in_ca1: true,
             in_ca2: true,
-            out_a:  0,
+            out_a: 0,
             out_ca2: false,
-            ddr_a:  0,
-            ctl_a:  0,
+            ddr_a: 0,
+            ctl_a: 0,
             irq_a1: false,
             irq_a2: false,
             irq_a_state: false,
 
-            in_b:  0,
+            in_b: 0,
             in_cb1: false,
             in_cb2: false,
-            out_b:  0,
+            out_b: 0,
             out_cb2: false,
             last_out_cb2_z: false,
-            ddr_b:  0,
-            ctl_b:  0,
+            ddr_b: 0,
+            ctl_b: 0,
             irq_b1: false,
             irq_b2: false,
             irq_b_state: false,
@@ -207,20 +241,20 @@ impl Pia6821 {
     pub fn reset(&mut self) -> Outputs {
         let mut out = Outputs::default();
 
-        self.out_a   = 0;
+        self.out_a = 0;
         self.out_ca2 = false;
-        self.ddr_a   = 0;
-        self.ctl_a   = 0;
-        self.irq_a1  = false;
-        self.irq_a2  = false;
+        self.ddr_a = 0;
+        self.ctl_a = 0;
+        self.irq_a1 = false;
+        self.irq_a2 = false;
 
-        self.out_b          = 0;
-        self.out_cb2        = false;
+        self.out_b = 0;
+        self.out_cb2 = false;
         self.last_out_cb2_z = false;
-        self.ddr_b          = 0;
-        self.ctl_b          = 0;
-        self.irq_b1         = false;
-        self.irq_b2         = false;
+        self.ddr_b = 0;
+        self.ctl_b = 0;
+        self.irq_b1 = false;
+        self.irq_b2 = false;
 
         if self.irq_a_state {
             self.irq_a_state = false;
@@ -315,7 +349,11 @@ impl Pia6821 {
     pub fn write_porta_line(&mut self, line: u8, state: bool) {
         debug_assert!(line < 8);
         let mask = 1u8 << line;
-        if state { self.in_a |= mask; } else { self.in_a &= !mask; }
+        if state {
+            self.in_a |= mask;
+        } else {
+            self.in_a &= !mask;
+        }
     }
 
     /// Drives the CA1 input pin.
@@ -367,7 +405,11 @@ impl Pia6821 {
     pub fn write_portb_line(&mut self, line: u8, state: bool) {
         debug_assert!(line < 8);
         let mask = 1u8 << line;
-        if state { self.in_b |= mask; } else { self.in_b &= !mask; }
+        if state {
+            self.in_b |= mask;
+        } else {
+            self.in_b &= !mask;
+        }
     }
 
     /// Drives the CB1 input pin.
@@ -479,7 +521,7 @@ impl Pia6821 {
         // Output pins: output latch, unless overridden by an external driver.
         (!self.ddr_a & ext)
             | (self.ddr_a & self.out_a & !self.a_input_overrides_output_mask)
-            | (self.ddr_a & ext        &  self.a_input_overrides_output_mask)
+            | (self.ddr_a & ext & self.a_input_overrides_output_mask)
     }
 
     /// Computes the value the CPU sees when it reads Port B.
@@ -515,14 +557,14 @@ impl Pia6821 {
     /// Recomputes both IRQ output lines and records any state changes in `out`.
     fn update_interrupts(&mut self, out: &mut Outputs) {
         let new_a = (self.irq_a1 && irq1_enabled(self.ctl_a))
-            || (self.irq_a2 && irq2_enabled(self.ctl_a));
+            || (self.irq_a2 && irq2_enabled(self.ctl_a) && c2_input(self.ctl_a));
         if new_a != self.irq_a_state {
             self.irq_a_state = new_a;
             out.irq_a = Some(new_a);
         }
 
         let new_b = (self.irq_b1 && irq1_enabled(self.ctl_b))
-            || (self.irq_b2 && irq2_enabled(self.ctl_b));
+            || (self.irq_b2 && irq2_enabled(self.ctl_b) && c2_input(self.ctl_b));
         if new_b != self.irq_b_state {
             self.irq_b_state = new_b;
             out.irq_b = Some(new_b);
@@ -544,7 +586,7 @@ impl Pia6821 {
         let z_new = self.cb2_output_z();
         if state != self.out_cb2 || z_new != self.last_out_cb2_z {
             let z_was = self.last_out_cb2_z;
-            self.out_cb2        = state;
+            self.out_cb2 = state;
             self.last_out_cb2_z = z_new;
             if !z_new {
                 // CB2 is actively driven.
@@ -571,8 +613,8 @@ impl Pia6821 {
             self.out_ca2 = false;
             if strobe_e_reset(self.ctl_a) {
                 // Strobe-E: CA2 pulses low and immediately returns high.
-                self.out_ca2   = true;
-                out.ca2        = Some(true);
+                self.out_ca2 = true;
+                out.ca2 = Some(true);
                 out.ca2_pulsed = true;
             } else {
                 // Strobe-C1: CA2 stays low until an active CA1 transition.
@@ -677,9 +719,9 @@ impl Pia6821 {
 
         if c2_output(self.ctl_a) {
             let target = if c2_set_mode(self.ctl_a) {
-                c2_set(self.ctl_a)   // set/reset mode: bit 3 is the output value
+                c2_set(self.ctl_a) // set/reset mode: bit 3 is the output value
             } else {
-                true                 // strobe mode: output idles high
+                true // strobe mode: output idles high
             };
             if !ca2_was_output || self.out_ca2 != target {
                 self.set_out_ca2(target, out);
@@ -698,9 +740,9 @@ impl Pia6821 {
 
         // Always update CB2 state when control register changes (mirrors reference).
         let cb2_state = if c2_set_mode(self.ctl_b) {
-            c2_set(self.ctl_b)  // set/reset mode: bit 3 is the value
+            c2_set(self.ctl_b) // set/reset mode: bit 3 is the value
         } else {
-            true                // strobe mode: output idles high
+            true // strobe mode: output idles high
         };
         self.set_out_cb2(cb2_state, out);
 
@@ -733,7 +775,7 @@ mod tests {
         let mut pia = Pia6821::new();
         let out = pia.reset();
         assert_eq!(out.port_a, Some(0xff), "port A pull-ups");
-        assert_eq!(out.ca2,    Some(true),  "CA2 released");
+        assert_eq!(out.ca2, Some(true), "CA2 released");
         assert_eq!(out.port_b, Some((0x00, 0x00)), "port B hi-Z");
         assert!(!pia.irq_a_state());
         assert!(!pia.irq_b_state());
@@ -764,11 +806,11 @@ mod tests {
     #[test]
     fn port_a_all_outputs() {
         let mut pia = fresh();
-        pia.write(0x01, 0x00);       // CRA: select DDR-A
+        pia.write(0x01, 0x00); // CRA: select DDR-A
         let out = pia.write(0x00, 0xff); // write DDR-A → all outputs; triggers port_a
         assert!(out.port_a.is_some(), "DDR write should notify port A");
 
-        pia.write(0x01, 0x04);       // CRA: select port register
+        pia.write(0x01, 0x04); // CRA: select port register
         let out = pia.write(0x00, 0xab);
         assert_eq!(out.port_a, Some(0xab));
         assert_eq!(pia.a_output(), 0xab);
@@ -838,7 +880,7 @@ mod tests {
         pia.write(0x02, 0xf0); // upper nibble outputs
         pia.write(0x03, 0x04);
         pia.write(0x02, 0xf0); // drive outputs high
-        pia.portb_w(0x05);     // external drives all pins
+        pia.portb_w(0x05); // external drives all pins
 
         let (val, _) = pia.read(0x02);
         assert_eq!(val & 0x0f, 0x05, "input pins reflect external");
@@ -1054,7 +1096,11 @@ mod tests {
         let (ctrl, _) = pia.read(0x01);
         assert_eq!(ctrl & CTL_WRITE_MASK, 0x3f, "only bits 0-5 written");
         // IRQ1 flag should still be set (cleared only by port read).
-        assert_ne!(ctrl & IRQ1_FLAG, 0, "IRQ1 flag persists after control write");
+        assert_ne!(
+            ctrl & IRQ1_FLAG,
+            0,
+            "IRQ1 flag persists after control write"
+        );
     }
 
     // ---- port_b_z_mask --------------------------------------------------
@@ -1065,5 +1111,47 @@ mod tests {
         pia.write(0x03, 0x00);
         pia.write(0x02, 0b1010_1010); // alternating outputs
         assert_eq!(pia.port_b_z_mask(), 0b0101_0101, "Z mask is inverse of DDR");
+    }
+
+    #[test]
+    fn ca2_output_mode_ignores_pending_irq2() {
+        let mut pia = fresh();
+        // CRA: CA2 is input, IRQ2 disabled (bit3=0), active on H->L
+        pia.write(0x01, 0x04);
+
+        // Assert CA2 (H->L) -> Sets irq_a2 to true, but IRQ-A is not asserted (since bit3=0)
+        let out = pia.ca2_w(false);
+        assert_eq!(out.irq_a, None);
+        assert!(!pia.irq_a_state());
+
+        // Now configure CA2 as output, manual high mode (bit5=1, bit4=1, bit3=1)
+        // Since bit3 is 1 (which would be IRQ2 enable in input mode), we must ensure IRQ-A is NOT asserted.
+        let out = pia.write(0x01, 0x04 | 0x20 | 0x10 | 0x08);
+        assert_eq!(
+            out.irq_a, None,
+            "IRQ-A should not assert when CA2 is output mode"
+        );
+        assert!(!pia.irq_a_state());
+    }
+
+    #[test]
+    fn cb2_output_mode_ignores_pending_irq2() {
+        let mut pia = fresh();
+        // CRB: CB2 is input, IRQ2 disabled (bit3=0), active on H->L
+        pia.write(0x03, 0x04);
+        pia.cb2_w(true); // set initial state to high
+
+        // Assert CB2 (H->L) -> Sets irq_b2 to true, but IRQ-B is not asserted (since bit3=0)
+        let out = pia.cb2_w(false);
+        assert_eq!(out.irq_b, None);
+        assert!(!pia.irq_b_state());
+
+        // Now configure CB2 as output, manual high mode (bit5=1, bit4=1, bit3=1)
+        let out = pia.write(0x03, 0x04 | 0x20 | 0x10 | 0x08);
+        assert_eq!(
+            out.irq_b, None,
+            "IRQ-B should not assert when CB2 is output mode"
+        );
+        assert!(!pia.irq_b_state());
     }
 }
