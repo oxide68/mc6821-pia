@@ -43,14 +43,12 @@ const CTL_WRITE_MASK: u8 = 0x3f;
 
 #[inline] fn irq1_enabled(c: u8) -> bool    { c & 0x01 != 0 }
 #[inline] fn c1_low_to_high(c: u8) -> bool  { c & 0x02 != 0 }
-#[inline] fn c1_high_to_low(c: u8) -> bool  { c & 0x02 == 0 }
 #[inline] fn output_selected(c: u8) -> bool { c & 0x04 != 0 }
 #[inline] fn irq2_enabled(c: u8) -> bool    { c & 0x08 != 0 }
 #[inline] fn strobe_e_reset(c: u8) -> bool  { c & 0x08 != 0 }
 #[inline] fn strobe_c1_reset(c: u8) -> bool { c & 0x08 == 0 }
 #[inline] fn c2_set(c: u8) -> bool          { c & 0x08 != 0 }
 #[inline] fn c2_low_to_high(c: u8) -> bool  { c & 0x10 != 0 }
-#[inline] fn c2_high_to_low(c: u8) -> bool  { c & 0x10 == 0 }
 #[inline] fn c2_set_mode(c: u8) -> bool     { c & 0x10 != 0 }
 #[inline] fn c2_strobe_mode(c: u8) -> bool  { c & 0x10 == 0 }
 #[inline] fn c2_output(c: u8) -> bool       { c & 0x20 != 0 }
@@ -327,9 +325,7 @@ impl Pia6821 {
     /// is also released here.
     pub fn ca1_w(&mut self, state: bool) -> Outputs {
         let mut out = Outputs::default();
-        if self.in_ca1 != state
-            && ((state && c1_low_to_high(self.ctl_a)) || (!state && c1_high_to_low(self.ctl_a)))
-        {
+        if self.in_ca1 != state && state == c1_low_to_high(self.ctl_a) {
             self.irq_a1 = true;
             self.update_interrupts(&mut out);
 
@@ -352,10 +348,7 @@ impl Pia6821 {
     /// Only has effect when CA2 is configured as an input (control bit 5 = 0).
     pub fn ca2_w(&mut self, state: bool) -> Outputs {
         let mut out = Outputs::default();
-        if c2_input(self.ctl_a)
-            && self.in_ca2 != state
-            && ((state && c2_low_to_high(self.ctl_a)) || (!state && c2_high_to_low(self.ctl_a)))
-        {
+        if c2_input(self.ctl_a) && self.in_ca2 != state && state == c2_low_to_high(self.ctl_a) {
             self.irq_a2 = true;
             self.update_interrupts(&mut out);
         }
@@ -386,9 +379,7 @@ impl Pia6821 {
     /// Port B (clearing IRQ-B1), not immediately on CB1 transition.
     pub fn cb1_w(&mut self, state: bool) -> Outputs {
         let mut out = Outputs::default();
-        if self.in_cb1 != state
-            && ((state && c1_low_to_high(self.ctl_b)) || (!state && c1_high_to_low(self.ctl_b)))
-        {
+        if self.in_cb1 != state && state == c1_low_to_high(self.ctl_b) {
             self.irq_b1 = true;
             self.update_interrupts(&mut out);
         }
@@ -401,10 +392,7 @@ impl Pia6821 {
     /// Only has effect when CB2 is configured as an input (control bit 5 = 0).
     pub fn cb2_w(&mut self, state: bool) -> Outputs {
         let mut out = Outputs::default();
-        if c2_input(self.ctl_b)
-            && self.in_cb2 != state
-            && ((state && c2_low_to_high(self.ctl_b)) || (!state && c2_high_to_low(self.ctl_b)))
-        {
+        if c2_input(self.ctl_b) && self.in_cb2 != state && state == c2_low_to_high(self.ctl_b) {
             self.irq_b2 = true;
             self.update_interrupts(&mut out);
         }
