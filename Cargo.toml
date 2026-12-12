@@ -1,0 +1,18 @@
+[package]
+name = "mc6821-pia"
+description = "Motorola MC6821 / MC6820 Peripheral Interface Adapter (PIA) emulator"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+keywords = ["6821", "mc6821", "pia", "emulator", "motorola"]
+categories = ["emulators", "embedded", "no-std"]
+readme = "README.md"
+include = ["/src", "/tests", "/README.md"]
+
+[features]
+default = []
+mc6809-bus = ["dep:mc6809-bus", "dep:mc6809-core"]
+
+[dependencies]
+mc6809-bus = { version = "0.1", optional = true }
+mc6809-core = { version = "0.4", optional = true }
