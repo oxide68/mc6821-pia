@@ -415,7 +415,7 @@ impl Pia6821 {
 
     /// Inspects a PIA register (`RS1:RS0 = reg & 0x03`) without side effects.
     ///
-    /// Suitable for debuggers and `IoDevice::peek`. Does not clear IRQ flags or
+    /// Suitable for debuggers and `BusDevice::peek`. Does not clear IRQ flags or
     /// trigger `CA2` strobes.
     pub const fn peek(&self, reg: u8) -> u8 {
         match reg & 0x03 {

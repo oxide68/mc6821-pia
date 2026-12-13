@@ -12,12 +12,12 @@
 //   See the License for the specific language governing permissions and
 //   limitations under the License.
 
-use mc6809_bus::IoDevice;
+use mc6809_bus::BusDevice;
 use mc6809_core::BusSignals;
 
 use crate::Pia6821;
 
-/// Thin [`IoDevice`] adapter that wires a [`Pia6821`] into an [`mc6809_bus::MemoryMap`].
+/// Thin [`BusDevice`] adapter that wires a [`Pia6821`] into an [`mc6809_bus::MemoryMap`].
 ///
 /// Maps `IRQA` and `IRQB` to arbitrary [`BusSignals`] (for example, both to
 /// `BusSignals::IRQ`, or `IRQA` to `BusSignals::IRQ` and `IRQB` to `BusSignals::FIRQ`).
@@ -26,7 +26,7 @@ use crate::Pia6821;
 /// current `IRQA`/`IRQB` levels, and [`Outputs`](crate::Outputs) from CPU
 /// `read`/`write` calls (including `CA2`/`CB2` strobe events) are discarded.
 /// Boards that need immediate reactions to port writes or `CA2`/`CB2` strobes
-/// should wrap [`Pia6821`] directly in their own [`IoDevice`] implementation.
+/// should wrap [`Pia6821`] directly in their own [`BusDevice`] implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PiaDevice {
     pia: Pia6821,
@@ -83,7 +83,7 @@ impl Default for PiaDevice {
     }
 }
 
-impl IoDevice for PiaDevice {
+impl BusDevice for PiaDevice {
     fn read(&mut self, offset: u16) -> u8 {
         self.pia.read(offset as u8).0
     }
@@ -127,7 +127,7 @@ mod tests {
     fn memory_map_integration_routes_irqs_and_peeks_without_side_effects() {
         let mut builder = MemoryMapBuilder::new();
         let pia_id = builder
-            .io(0x8000..=0x8003, PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ))
+            .device(0x8000..=0x8003, PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ))
             .unwrap();
         let mut bus = builder.build();
 

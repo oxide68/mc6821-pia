@@ -8,7 +8,7 @@ A `no_std`, CPU-agnostic Rust emulator for the **Motorola MC6821 / MC6820 PIA** 
 - Side-effect-free `peek` alongside `read`, `write`, and `reset`
 - Strict change-detected `Outputs` returned from mutating operations (`#[must_use]`, `Copy`, `Eq`)
 - Direct `const fn` inspection getters for all pin and interrupt states
-- Optional `mc6809-bus` feature providing [`PiaDevice`], an `mc6809_bus::IoDevice` adapter with configurable `BusSignals` routing
+- Optional `mc6809-bus` feature providing [`PiaDevice`], an `mc6809_bus::BusDevice` adapter with configurable `BusSignals` routing
 
 ## Register Map (`RS1:RS0`)
 
@@ -60,7 +60,7 @@ use mc6809_core::BusSignals;
 use mc6821_pia::PiaDevice;
 
 let mut builder = MemoryMapBuilder::new();
-let pia_id = builder.io(
+let pia_id = builder.device(
     0x8000..=0x8003,
     PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ),
 )?;
