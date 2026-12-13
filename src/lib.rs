@@ -55,7 +55,7 @@
 //! produced an E-cycle strobe pulse). All pin and interrupt states can also be
 //! sampled directly at any time via `const fn` getters, making the chip easy to
 //! integrate with both event-driven peripherals and level-sampled bus architectures
-//! such as `mc6809-core` / `mc6809-bus`.
+//! such as `mc6809-core` / `mc68xx-bus`.
 //!
 //! ## Example
 //!
@@ -81,10 +81,10 @@
 //! assert_eq!(pia.peek(0), 0xA5);
 //! ```
 
-#[cfg(feature = "mc6809-bus")]
+#[cfg(feature = "mc68xx-bus")]
 mod bus;
 
-#[cfg(feature = "mc6809-bus")]
+#[cfg(feature = "mc68xx-bus")]
 pub use bus::PiaDevice;
 
 // ---- Control register bit definitions (MC6821 datasheet) ------------------

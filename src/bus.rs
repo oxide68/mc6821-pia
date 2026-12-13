@@ -12,12 +12,12 @@
 //   See the License for the specific language governing permissions and
 //   limitations under the License.
 
-use mc6809_bus::BusDevice;
-use mc6809_core::BusSignals;
+use mc68xx_bus::BusDevice;
+use mc68xx_bus::BusSignals;
 
 use crate::Pia6821;
 
-/// Thin [`BusDevice`] adapter that wires a [`Pia6821`] into an [`mc6809_bus::MemoryMap`].
+/// Thin [`BusDevice`] adapter that wires a [`Pia6821`] into an [`mc68xx_bus::MemoryMap`].
 ///
 /// Maps `IRQA` and `IRQB` to arbitrary [`BusSignals`] (for example, both to
 /// `BusSignals::IRQ`, or `IRQA` to `BusSignals::IRQ` and `IRQB` to `BusSignals::FIRQ`).
@@ -50,7 +50,11 @@ impl PiaDevice {
     }
 
     /// Wraps an existing [`Pia6821`] with the given interrupt routing.
-    pub const fn from_pia(pia: Pia6821, irq_a_signal: BusSignals, irq_b_signal: BusSignals) -> Self {
+    pub const fn from_pia(
+        pia: Pia6821,
+        irq_a_signal: BusSignals,
+        irq_b_signal: BusSignals,
+    ) -> Self {
         Self {
             pia,
             irq_a_signal,
@@ -118,8 +122,8 @@ impl BusDevice for PiaDevice {
 
 #[cfg(test)]
 mod tests {
-    use mc6809_bus::MemoryMapBuilder;
-    use mc6809_core::{BusSignals, Clocked, Memory};
+    use mc68xx_bus::BusSignals;
+    use mc68xx_bus::MemoryMapBuilder;
 
     use super::PiaDevice;
 
@@ -127,31 +131,34 @@ mod tests {
     fn memory_map_integration_routes_irqs_and_peeks_without_side_effects() {
         let mut builder = MemoryMapBuilder::new();
         let pia_id = builder
-            .device(0x8000..=0x8003, PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ))
+            .device(
+                0x8000..=0x8003,
+                PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ),
+            )
             .unwrap();
         let mut bus = builder.build();
 
         // Enable IRQA1 (falling CA1) and IRQB1 (falling CB1), select data registers.
         bus.write(0x8001, 0x05);
         bus.write(0x8003, 0x05);
-        assert_eq!(bus.tick(0), BusSignals::EMPTY);
+        assert_eq!(bus.tick_devices(0), BusSignals::EMPTY);
 
         // Trigger CA1 -> IRQ, CB1 -> FIRQ.
         let _ = bus.device_mut(pia_id).pia_mut().set_ca1(false);
-        assert_eq!(bus.tick(0), BusSignals::IRQ);
+        assert_eq!(bus.tick_devices(0), BusSignals::IRQ);
         let _ = bus.device_mut(pia_id).pia_mut().set_cb1(false);
-        assert_eq!(bus.tick(0), BusSignals::IRQ | BusSignals::FIRQ);
+        assert_eq!(bus.tick_devices(0), BusSignals::IRQ | BusSignals::FIRQ);
 
         // Peek PRA/PRB must not clear either interrupt.
         let _ = bus.peek(0x8000);
         let _ = bus.peek(0x8002);
-        assert_eq!(bus.tick(0), BusSignals::IRQ | BusSignals::FIRQ);
+        assert_eq!(bus.tick_devices(0), BusSignals::IRQ | BusSignals::FIRQ);
 
         // Reading PRA clears only IRQA; reading PRB clears IRQB.
         let _ = bus.read(0x8000);
-        assert_eq!(bus.tick(0), BusSignals::FIRQ);
+        assert_eq!(bus.tick_devices(0), BusSignals::FIRQ);
         let _ = bus.read(0x8002);
-        assert_eq!(bus.tick(0), BusSignals::EMPTY);
+        assert_eq!(bus.tick_devices(0), BusSignals::EMPTY);
 
         // Board reset clears PIA registers.
         bus.reset();

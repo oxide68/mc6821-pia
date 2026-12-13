@@ -8,7 +8,7 @@ A `no_std`, CPU-agnostic Rust emulator for the **Motorola MC6821 / MC6820 PIA** 
 - Side-effect-free `peek` alongside `read`, `write`, and `reset`
 - Strict change-detected `Outputs` returned from mutating operations (`#[must_use]`, `Copy`, `Eq`)
 - Direct `const fn` inspection getters for all pin and interrupt states
-- Optional `mc6809-bus` feature providing [`PiaDevice`], an `mc6809_bus::BusDevice` adapter with configurable `BusSignals` routing
+- Optional `mc68xx-bus` feature providing [`PiaDevice`], an `mc68xx_bus::BusDevice` adapter with configurable `BusSignals` routing
 
 ## Register Map (`RS1:RS0`)
 
@@ -50,13 +50,13 @@ assert_eq!(val, 0xA5);
 - **Port A vs. Port B**: Port A has internal pull-ups on input pins and samples physical pin levels on CPU reads—even for output pins (use `set_port_a_external_low` to model external open-collector or heavy loads pulling high outputs low). Port B has high-impedance inputs and reads its internal `ORB` latch directly for output pins.
 - **CB2 handshake ordering**: Follows the MC6821 datasheet wording (`CB2` restores high on the active `CB1` edge; a subsequent `ORB` write strobe is suppressed while `IRQB1` remains set).
 
-## Optional `mc6809-bus` Integration
+## Optional `mc68xx-bus` Integration
 
-Enable the `mc6809-bus` feature to mount a PIA directly on an `mc6809_bus::MemoryMap`:
+Enable the `mc68xx-bus` feature to mount a PIA directly on an `mc68xx_bus::MemoryMap`:
 
 ```rust
-use mc6809_bus::MemoryMapBuilder;
-use mc6809_core::BusSignals;
+use mc68xx_bus::MemoryMapBuilder;
+use mc68xx_bus::BusSignals;
 use mc6821_pia::PiaDevice;
 
 let mut builder = MemoryMapBuilder::new();
