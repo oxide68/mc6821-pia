@@ -7,7 +7,12 @@ license = "Apache-2.0"
 keywords = ["6821", "mc6821", "pia", "emulator", "motorola"]
 categories = ["emulators", "embedded", "no-std"]
 readme = "README.md"
-include = ["/src", "/tests", "/README.md"]
+repository = "https://github.com/oxide68/mc6821-pia"
+documentation = "https://docs.rs/mc6821-pia"
+include = ["/src", "/tests", "/LICENSE", "/README.md"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
