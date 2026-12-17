@@ -158,6 +158,7 @@ pub struct Outputs {
 impl Outputs {
     /// Returns `true` if any output changed or pulsed.
     #[inline]
+    #[must_use]
     pub const fn any(&self) -> bool {
         self.irq_a.is_some()
             || self.irq_b.is_some()
@@ -170,13 +171,14 @@ impl Outputs {
 
 // ---- Internal per-port state ----------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Port {
     /// Output data latch (`ORA` / `ORB`).
     out_latch: u8,
     /// Data direction register (`DDRA` / `DDRB`); `1` = output, `0` = input.
     ddr: u8,
-    /// Control register writable bits (`CRA` / `CRB` bits 5:0).
+    /// Control register (`CRA` / `CRB`), including read-only IRQ flags in bits 7:6.
+    /// Invariant: bit 6 (`IRQ2_FLAG`) is always `0` when bit 5 (`C2_OUTPUT_MODE`) is `1`.
     ctl: u8,
     /// External data pin levels.
     in_data: u8,
@@ -186,10 +188,6 @@ struct Port {
     in_c2: bool,
     /// Internal `Cx2` output latch (meaningful when `ctl & C2_OUTPUT_MODE != 0`).
     out_c2: bool,
-    /// `IRQx1` flag (bit 7 of control register).
-    irq1: bool,
-    /// `IRQx2` flag (bit 6 of control register; always false when `Cx2` is output).
-    irq2: bool,
 }
 
 impl Port {
@@ -202,18 +200,14 @@ impl Port {
             in_c1: true,
             in_c2: true,
             out_c2: false,
-            irq1: false,
-            irq2: false,
         }
     }
 
-    fn reset(&mut self) {
+    const fn reset(&mut self) {
         self.out_latch = 0;
         self.ddr = 0;
         self.ctl = 0;
         self.out_c2 = false;
-        self.irq1 = false;
-        self.irq2 = false;
     }
 
     #[inline]
@@ -232,22 +226,26 @@ impl Port {
     }
 
     #[inline]
+    const fn irq1_set(&self) -> bool {
+        self.ctl & IRQ1_FLAG != 0
+    }
+
+    #[inline]
+    const fn clear_irqs(&mut self) {
+        self.ctl &= !(IRQ1_FLAG | IRQ2_FLAG);
+    }
+
+    #[inline]
     const fn irq_active(&self) -> bool {
-        let a = self.irq1 && (self.ctl & IRQ1_ENABLE != 0);
-        let b = self.irq2 && (self.ctl & IRQ2_ENABLE != 0) && !self.c2_is_output();
+        let a = (self.ctl & IRQ1_FLAG != 0) && (self.ctl & IRQ1_ENABLE != 0);
+        let b =
+            (self.ctl & IRQ2_FLAG != 0) && (self.ctl & IRQ2_ENABLE != 0) && !self.c2_is_output();
         a || b
     }
 
     #[inline]
     const fn ctl_read(&self) -> u8 {
-        let mut val = self.ctl & CTL_WRITE_MASK;
-        if self.irq1 {
-            val |= IRQ1_FLAG;
-        }
-        if self.irq2 && !self.c2_is_output() {
-            val |= IRQ2_FLAG;
-        }
-        val
+        self.ctl
     }
 
     #[inline]
@@ -264,10 +262,10 @@ impl Port {
         }
     }
 
-    fn set_c1(&mut self, high: bool) {
+    const fn set_c1(&mut self, high: bool) {
         let active_edge = (self.ctl & C1_RISING_EDGE) != 0;
         if self.in_c1 != high && high == active_edge {
-            self.irq1 = true;
+            self.ctl |= IRQ1_FLAG;
             if self.c2_mode() == C2_HANDSHAKE && !self.out_c2 {
                 self.out_c2 = true;
             }
@@ -275,10 +273,10 @@ impl Port {
         self.in_c1 = high;
     }
 
-    fn set_c2(&mut self, high: bool) {
+    const fn set_c2(&mut self, high: bool) {
         let active_edge = (self.ctl & C2_RISING_EDGE) != 0;
         if !self.c2_is_output() && self.in_c2 != high && high == active_edge {
-            self.irq2 = true;
+            self.ctl |= IRQ2_FLAG;
         }
         self.in_c2 = high;
     }
@@ -287,11 +285,10 @@ impl Port {
         let new_ctl = value & CTL_WRITE_MASK;
         let old_mode = self.c2_mode();
         let new_mode = new_ctl & C2_MODE_MASK;
-        self.ctl = new_ctl;
 
-        if self.c2_is_output() {
+        if new_ctl & C2_OUTPUT_MODE != 0 {
             // Datasheet: IRQx2 is held at 0 whenever Cx2 is configured as an output.
-            self.irq2 = false;
+            self.ctl = (self.ctl & IRQ1_FLAG) | new_ctl;
             match new_mode {
                 C2_MANUAL_LOW => self.out_c2 = false,
                 C2_MANUAL_HIGH => self.out_c2 = true,
@@ -305,9 +302,17 @@ impl Port {
                 _ => unreachable!(),
             }
         } else {
+            self.ctl = (self.ctl & (IRQ1_FLAG | IRQ2_FLAG)) | new_ctl;
             self.out_c2 = false;
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum StrobePulse {
+    None,
+    Ca2,
+    Cb2,
 }
 
 #[derive(Clone, Copy)]
@@ -331,12 +336,12 @@ struct Snapshot {
 /// - `3`: `CRB`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pia6821 {
-    port_a: Port,
-    port_b: Port,
+    a: Port,
+    b: Port,
     /// Bitmask of Port A pins pulled low by external circuitry (open-collector /
     /// heavy load). Because Port A samples physical pin voltage even in output
     /// mode, bits set here read back as `0` on `PRA` reads/peeks.
-    port_a_external_low: u8,
+    a_external_low: u8,
 }
 
 impl Pia6821 {
@@ -347,11 +352,12 @@ impl Pia6821 {
     /// - Port A inputs float high (`0xFF`, internal pull-ups).
     /// - Port B inputs default low (`0x00`, high-impedance).
     /// - `CA1`, `CA2`, `CB1`, `CB2` external inputs default high (`true`).
+    #[must_use]
     pub const fn new() -> Self {
         Self {
-            port_a: Port::new(0xFF),
-            port_b: Port::new(0x00),
-            port_a_external_low: 0x00,
+            a: Port::new(0xFF),
+            b: Port::new(0x00),
+            a_external_low: 0x00,
         }
     }
 
@@ -360,9 +366,9 @@ impl Pia6821 {
     /// External input pin states are preserved. Returns any resulting pin changes.
     pub fn reset(&mut self) -> Outputs {
         let before = self.snapshot();
-        self.port_a.reset();
-        self.port_b.reset();
-        self.diff(before, false, false)
+        self.a.reset();
+        self.b.reset();
+        self.diff(before, StrobePulse::None)
     }
 
     // ---- CPU bus interface ------------------------------------------------
@@ -374,67 +380,66 @@ impl Pia6821 {
     /// E-strobe mode.
     pub fn read(&mut self, reg: u8) -> (u8, Outputs) {
         let before = self.snapshot();
-        let mut ca2_pulsed = false;
+        let mut pulse = StrobePulse::None;
 
         let value = match reg & 0x03 {
             0 => {
-                if self.port_a.data_selected() {
+                if self.a.data_selected() {
                     let val = self.port_a_read_value();
-                    self.port_a.irq1 = false;
-                    self.port_a.irq2 = false;
-                    match self.port_a.c2_mode() {
-                        C2_HANDSHAKE => self.port_a.out_c2 = false,
+                    self.a.clear_irqs();
+                    match self.a.c2_mode() {
+                        C2_HANDSHAKE => self.a.out_c2 = false,
                         C2_E_STROBE => {
-                            self.port_a.out_c2 = true;
-                            ca2_pulsed = true;
+                            self.a.out_c2 = true;
+                            pulse = StrobePulse::Ca2;
                         }
                         _ => {}
                     }
                     val
                 } else {
-                    self.port_a.ddr
+                    self.a.ddr
                 }
             }
-            1 => self.port_a.ctl_read(),
+            1 => self.a.ctl_read(),
             2 => {
-                if self.port_b.data_selected() {
-                    let val = self.port_b.data_read_value();
-                    self.port_b.irq1 = false;
-                    self.port_b.irq2 = false;
+                if self.b.data_selected() {
+                    let val = self.b.data_read_value();
+                    self.b.clear_irqs();
                     val
                 } else {
-                    self.port_b.ddr
+                    self.b.ddr
                 }
             }
-            3 => self.port_b.ctl_read(),
+            3 => self.b.ctl_read(),
             _ => unreachable!(),
         };
 
-        (value, self.diff(before, ca2_pulsed, false))
+        (value, self.diff(before, pulse))
     }
 
     /// Inspects a PIA register (`RS1:RS0 = reg & 0x03`) without side effects.
     ///
     /// Suitable for debuggers and `BusDevice::peek`. Does not clear IRQ flags or
     /// trigger `CA2` strobes.
+    #[must_use]
     pub const fn peek(&self, reg: u8) -> u8 {
         match reg & 0x03 {
             0 => {
-                if self.port_a.data_selected() {
+                if self.a.data_selected() {
                     self.port_a_read_value()
                 } else {
-                    self.port_a.ddr
+                    self.a.ddr
                 }
             }
-            1 => self.port_a.ctl_read(),
+            1 => self.a.ctl_read(),
             2 => {
-                if self.port_b.data_selected() {
-                    self.port_b.data_read_value()
+                if self.b.data_selected() {
+                    self.b.data_read_value()
                 } else {
-                    self.port_b.ddr
+                    self.b.ddr
                 }
             }
-            3 => self.port_b.ctl_read(),
+            3 => self.b.ctl_read(),
             _ => unreachable!(),
         }
     }
@@ -445,49 +450,49 @@ impl Pia6821 {
     /// handshake mode (when `IRQB1` is clear) or E-strobe mode.
     pub fn write(&mut self, reg: u8, value: u8) -> Outputs {
         let before = self.snapshot();
-        let mut cb2_pulsed = false;
+        let mut pulse = StrobePulse::None;
 
         match reg & 0x03 {
             0 => {
-                if self.port_a.data_selected() {
-                    self.port_a.out_latch = value;
+                if self.a.data_selected() {
+                    self.a.out_latch = value;
                 } else {
-                    self.port_a.ddr = value;
+                    self.a.ddr = value;
                 }
             }
-            1 => self.port_a.write_ctl(value),
+            1 => self.a.write_ctl(value),
             2 => {
-                if self.port_b.data_selected() {
-                    self.port_b.out_latch = value;
-                    match self.port_b.c2_mode() {
+                if self.b.data_selected() {
+                    self.b.out_latch = value;
+                    match self.b.c2_mode() {
                         C2_HANDSHAKE => {
-                            if !self.port_b.irq1 {
-                                self.port_b.out_c2 = false;
+                            if !self.b.irq1_set() {
+                                self.b.out_c2 = false;
                             }
                         }
                         C2_E_STROBE => {
-                            self.port_b.out_c2 = true;
-                            cb2_pulsed = true;
+                            self.b.out_c2 = true;
+                            pulse = StrobePulse::Cb2;
                         }
                         _ => {}
                     }
                 } else {
-                    self.port_b.ddr = value;
+                    self.b.ddr = value;
                 }
             }
-            3 => self.port_b.write_ctl(value),
+            3 => self.b.write_ctl(value),
             _ => unreachable!(),
         }
 
-        self.diff(before, false, cb2_pulsed)
+        self.diff(before, pulse)
     }
 
     // ---- External pin inputs ----------------------------------------------
 
     /// Drives all 8 external input pins on Port A (`PA0`–`PA7`).
     #[inline]
-    pub fn set_port_a_input(&mut self, value: u8) {
-        self.port_a.in_data = value;
+    pub const fn set_port_a_input(&mut self, value: u8) {
+        self.a.in_data = value;
     }
 
     /// Sets the bitmask of Port A pins pulled low by external circuitry.
@@ -500,8 +505,8 @@ impl Pia6821 {
     ///
     /// Defaults to `0x00` (unloaded) and is preserved across hardware `RESET`.
     #[inline]
-    pub fn set_port_a_external_low(&mut self, low_mask: u8) {
-        self.port_a_external_low = low_mask;
+    pub const fn set_port_a_external_low(&mut self, low_mask: u8) {
+        self.a_external_low = low_mask;
     }
 
     /// Drives a single external input pin on Port A (`0..=7`).
@@ -514,16 +519,16 @@ impl Pia6821 {
         assert!(pin < 8, "Port A pin index out of range: {pin}");
         let mask = 1u8 << pin;
         if high {
-            self.port_a.in_data |= mask;
+            self.a.in_data |= mask;
         } else {
-            self.port_a.in_data &= !mask;
+            self.a.in_data &= !mask;
         }
     }
 
     /// Drives all 8 external input pins on Port B (`PB0`–`PB7`).
     #[inline]
-    pub fn set_port_b_input(&mut self, value: u8) {
-        self.port_b.in_data = value;
+    pub const fn set_port_b_input(&mut self, value: u8) {
+        self.b.in_data = value;
     }
 
     /// Drives a single external input pin on Port B (`0..=7`).
@@ -536,128 +541,140 @@ impl Pia6821 {
         assert!(pin < 8, "Port B pin index out of range: {pin}");
         let mask = 1u8 << pin;
         if high {
-            self.port_b.in_data |= mask;
+            self.b.in_data |= mask;
         } else {
-            self.port_b.in_data &= !mask;
+            self.b.in_data &= !mask;
         }
     }
 
     /// Drives the external `CA1` interrupt/handshake input pin.
     pub fn set_ca1(&mut self, high: bool) -> Outputs {
         let before = self.snapshot();
-        self.port_a.set_c1(high);
-        self.diff(before, false, false)
+        self.a.set_c1(high);
+        self.diff(before, StrobePulse::None)
     }
 
     /// Drives the external `CA2` input pin (only triggers `IRQA2` when `CA2` is an input).
     pub fn set_ca2(&mut self, high: bool) -> Outputs {
         let before = self.snapshot();
-        self.port_a.set_c2(high);
-        self.diff(before, false, false)
+        self.a.set_c2(high);
+        self.diff(before, StrobePulse::None)
     }
 
     /// Drives the external `CB1` interrupt/handshake input pin.
     pub fn set_cb1(&mut self, high: bool) -> Outputs {
         let before = self.snapshot();
-        self.port_b.set_c1(high);
-        self.diff(before, false, false)
+        self.b.set_c1(high);
+        self.diff(before, StrobePulse::None)
     }
 
     /// Drives the external `CB2` input pin (only triggers `IRQB2` when `CB2` is an input).
     pub fn set_cb2(&mut self, high: bool) -> Outputs {
         let before = self.snapshot();
-        self.port_b.set_c2(high);
-        self.diff(before, false, false)
+        self.b.set_c2(high);
+        self.diff(before, StrobePulse::None)
     }
 
     // ---- Pin and register inspection --------------------------------------
 
     /// Returns `true` when `IRQA` is asserted.
     #[inline]
+    #[must_use]
     pub const fn irq_a(&self) -> bool {
-        self.port_a.irq_active()
+        self.a.irq_active()
     }
 
     /// Returns `true` when `IRQB` is asserted.
     #[inline]
+    #[must_use]
     pub const fn irq_b(&self) -> bool {
-        self.port_b.irq_active()
+        self.b.irq_active()
     }
 
     /// Returns the levels currently driven (or pulled up) by the PIA on Port A.
     #[inline]
+    #[must_use]
     pub const fn port_a_output(&self) -> PortOutput {
         PortOutput {
-            value: (self.port_a.out_latch & self.port_a.ddr) | !self.port_a.ddr,
-            ddr: self.port_a.ddr,
+            value: (self.a.out_latch & self.a.ddr) | !self.a.ddr,
+            ddr: self.a.ddr,
         }
     }
 
     /// Returns the levels currently driven by the PIA on Port B.
     /// Input bits (`ddr` bit = 0) are high-impedance and represented as `0`.
     #[inline]
+    #[must_use]
     pub const fn port_b_output(&self) -> PortOutput {
         PortOutput {
-            value: self.port_b.out_latch & self.port_b.ddr,
-            ddr: self.port_b.ddr,
+            value: self.b.out_latch & self.b.ddr,
+            ddr: self.b.ddr,
         }
     }
 
     /// Returns the raw Port A output latch (`ORA`).
     #[inline]
+    #[must_use]
     pub const fn port_a_latch(&self) -> u8 {
-        self.port_a.out_latch
+        self.a.out_latch
     }
 
     /// Returns the raw Port B output latch (`ORB`).
     #[inline]
+    #[must_use]
     pub const fn port_b_latch(&self) -> u8 {
-        self.port_b.out_latch
+        self.b.out_latch
     }
 
     /// Returns `DDRA` (`1` = output, `0` = input).
     #[inline]
+    #[must_use]
     pub const fn ddr_a(&self) -> u8 {
-        self.port_a.ddr
+        self.a.ddr
     }
 
     /// Returns `DDRB` (`1` = output, `0` = input).
     #[inline]
+    #[must_use]
     pub const fn ddr_b(&self) -> u8 {
-        self.port_b.ddr
+        self.b.ddr
     }
 
     /// Returns `CRA` including its read-only IRQ flags (bits 7:6).
     #[inline]
+    #[must_use]
     pub const fn cra(&self) -> u8 {
-        self.port_a.ctl_read()
+        self.a.ctl_read()
     }
 
     /// Returns `CRB` including its read-only IRQ flags (bits 7:6).
     #[inline]
+    #[must_use]
     pub const fn crb(&self) -> u8 {
-        self.port_b.ctl_read()
+        self.b.ctl_read()
     }
 
     /// Returns `Some(level)` when `CA2` is configured as an output, or `None`
     /// when `CA2` is an input (pulled high internally).
     #[inline]
+    #[must_use]
     pub const fn ca2_output(&self) -> Option<bool> {
-        self.port_a.c2_output()
+        self.a.c2_output()
     }
 
     /// Returns `Some(level)` when `CB2` is configured as an output, or `None`
     /// when `CB2` is an input (high-impedance).
     #[inline]
+    #[must_use]
     pub const fn cb2_output(&self) -> Option<bool> {
-        self.port_b.c2_output()
+        self.b.c2_output()
     }
 
     // ---- Internal snapshot/diff helpers -----------------------------------
 
     #[inline]
     const fn port_a_read_value(&self) -> u8 {
-        self.port_a.data_read_value() & !self.port_a_external_low
+        self.a.data_read_value() & !self.a_external_low
     }
 
     #[inline]
@@ -672,15 +689,15 @@ impl Pia6821 {
         }
     }
 
-    fn diff(&self, before: Snapshot, ca2_pulsed: bool, cb2_pulsed: bool) -> Outputs {
+    fn diff(&self, before: Snapshot, pulse: StrobePulse) -> Outputs {
         let after = self.snapshot();
         Outputs {
             irq_a: (after.irq_a != before.irq_a).then_some(after.irq_a),
             irq_b: (after.irq_b != before.irq_b).then_some(after.irq_b),
             port_a: (after.port_a != before.port_a).then_some(after.port_a),
             port_b: (after.port_b != before.port_b).then_some(after.port_b),
-            ca2: diff_c2(before.ca2, after.ca2, ca2_pulsed),
-            cb2: diff_c2(before.cb2, after.cb2, cb2_pulsed),
+            ca2: diff_c2(before.ca2, after.ca2, matches!(pulse, StrobePulse::Ca2)),
+            cb2: diff_c2(before.cb2, after.cb2, matches!(pulse, StrobePulse::Cb2)),
         }
     }
 }
@@ -716,8 +733,20 @@ mod tests {
         let mut pia = Pia6821::new();
         assert!(!pia.irq_a());
         assert!(!pia.irq_b());
-        assert_eq!(pia.port_a_output(), PortOutput { value: 0xFF, ddr: 0x00 });
-        assert_eq!(pia.port_b_output(), PortOutput { value: 0x00, ddr: 0x00 });
+        assert_eq!(
+            pia.port_a_output(),
+            PortOutput {
+                value: 0xFF,
+                ddr: 0x00
+            }
+        );
+        assert_eq!(
+            pia.port_b_output(),
+            PortOutput {
+                value: 0x00,
+                ddr: 0x00
+            }
+        );
         assert_eq!(pia.ca2_output(), None);
         assert_eq!(pia.cb2_output(), None);
         assert_eq!(pia.cra(), 0x00);
@@ -746,8 +775,20 @@ mod tests {
         let out = pia.reset();
         assert_eq!(out.irq_a, Some(false));
         assert_eq!(out.irq_b, Some(false));
-        assert_eq!(out.port_a, Some(PortOutput { value: 0xFF, ddr: 0x00 }));
-        assert_eq!(out.port_b, Some(PortOutput { value: 0x00, ddr: 0x00 }));
+        assert_eq!(
+            out.port_a,
+            Some(PortOutput {
+                value: 0xFF,
+                ddr: 0x00
+            })
+        );
+        assert_eq!(
+            out.port_b,
+            Some(PortOutput {
+                value: 0x00,
+                ddr: 0x00
+            })
+        );
         assert_eq!(out.ca2, Some(ControlOutput::Released));
         assert_eq!(out.cb2, Some(ControlOutput::Released));
         assert_eq!(out.port_a.unwrap(), pia.port_a_output());
@@ -769,7 +810,13 @@ mod tests {
 
         // CRA bit 2 = 0 selects DDRA.
         let out = pia.write(0, 0xF0);
-        assert_eq!(out.port_a, Some(PortOutput { value: 0x0F, ddr: 0xF0 }));
+        assert_eq!(
+            out.port_a,
+            Some(PortOutput {
+                value: 0x0F,
+                ddr: 0xF0
+            })
+        );
         assert_eq!(pia.peek(0), 0xF0);
         assert_eq!(pia.read(0), (0xF0, Outputs::default()));
 
@@ -779,7 +826,13 @@ mod tests {
         // Select PRA/ORA.
         let _ = pia.write(1, 0x04);
         let out = pia.write(0, 0xA0);
-        assert_eq!(out.port_a, Some(PortOutput { value: 0xAF, ddr: 0xF0 }));
+        assert_eq!(
+            out.port_a,
+            Some(PortOutput {
+                value: 0xAF,
+                ddr: 0xF0
+            })
+        );
         assert_eq!(pia.peek(0), 0xAF);
 
         // Writing unchanged ORA emits no change.
@@ -789,7 +842,13 @@ mod tests {
         pia.set_port_a_input(0x05);
         assert_eq!(pia.peek(0), 0xA5);
         assert_eq!(pia.read(0), (0xA5, Outputs::default()));
-        assert_eq!(pia.port_a_output(), PortOutput { value: 0xAF, ddr: 0xF0 });
+        assert_eq!(
+            pia.port_a_output(),
+            PortOutput {
+                value: 0xAF,
+                ddr: 0xF0
+            }
+        );
     }
 
     #[test]
@@ -802,18 +861,36 @@ mod tests {
         // Switching DDRA to outputs now drives the latched 0x5A.
         let _ = pia.write(1, 0x00);
         let out = pia.write(0, 0xFF);
-        assert_eq!(out.port_a, Some(PortOutput { value: 0x5A, ddr: 0xFF }));
+        assert_eq!(
+            out.port_a,
+            Some(PortOutput {
+                value: 0x5A,
+                ddr: 0xFF
+            })
+        );
     }
 
     #[test]
     fn port_b_mixed_direction_and_hi_z() {
         let mut pia = Pia6821::new();
         let out = pia.write(2, 0xF0); // DDRB = upper nibble outputs
-        assert_eq!(out.port_b, Some(PortOutput { value: 0x00, ddr: 0xF0 }));
+        assert_eq!(
+            out.port_b,
+            Some(PortOutput {
+                value: 0x00,
+                ddr: 0xF0
+            })
+        );
 
         let _ = pia.write(3, 0x04); // select ORB/PRB
         let out = pia.write(2, 0xC3); // lower bits ignored on output pins
-        assert_eq!(out.port_b, Some(PortOutput { value: 0xC0, ddr: 0xF0 }));
+        assert_eq!(
+            out.port_b,
+            Some(PortOutput {
+                value: 0xC0,
+                ddr: 0xF0
+            })
+        );
         assert_eq!(pia.port_b_latch(), 0xC3);
 
         pia.set_port_b_input(0x05);
@@ -996,7 +1073,13 @@ mod tests {
 
         // Writing ORB drops CB2 low (since IRQB1 is clear).
         let out = pia.write(2, 0xAB);
-        assert_eq!(out.port_b, Some(PortOutput { value: 0xAB, ddr: 0xFF }));
+        assert_eq!(
+            out.port_b,
+            Some(PortOutput {
+                value: 0xAB,
+                ddr: 0xFF
+            })
+        );
         assert_eq!(out.cb2, Some(ControlOutput::Low));
 
         // Toggling CRB bit 2 while staying in handshake mode preserves low CB2.
@@ -1011,7 +1094,13 @@ mod tests {
 
         // While IRQB1 is still set, another ORB write does NOT drop CB2.
         let out = pia.write(2, 0xCD);
-        assert_eq!(out.port_b, Some(PortOutput { value: 0xCD, ddr: 0xFF }));
+        assert_eq!(
+            out.port_b,
+            Some(PortOutput {
+                value: 0xCD,
+                ddr: 0xFF
+            })
+        );
         assert_eq!(out.cb2, None);
         assert_eq!(pia.cb2_output(), Some(true));
 
@@ -1048,7 +1137,13 @@ mod tests {
         assert_eq!(pia.peek(0), 0xF0);
         assert_eq!(pia.read(0).0, 0xF0);
         assert_eq!(pia.port_a_latch(), 0xFF);
-        assert_eq!(pia.port_a_output(), PortOutput { value: 0xFF, ddr: 0xFF });
+        assert_eq!(
+            pia.port_a_output(),
+            PortOutput {
+                value: 0xFF,
+                ddr: 0xFF
+            }
+        );
 
         // Releasing external load restores high readback.
         pia.set_port_a_external_low(0x00);
@@ -1062,5 +1157,210 @@ mod tests {
         let _ = pia.set_ca1(false);
         let _ = pia.write(1, 0xFF);
         assert_eq!(pia.cra(), 0xBF); // IRQ1 preserved, IRQ2 cleared by output mode, lower 6 bits = 0x3F
+    }
+
+    #[test]
+    fn register_address_mirroring_uses_low_two_bits() {
+        let mut pia = Pia6821::new();
+
+        // Mirrors of DDRA (0x04), CRA (0x05), DDRB (0xFE), CRB (0xFF).
+        let _ = pia.write(0x04, 0xAA);
+        let _ = pia.write(0x05, 0x04);
+        let _ = pia.write(0xFE, 0x55);
+        let _ = pia.write(0xFF, 0x04);
+
+        assert_eq!(pia.ddr_a(), 0xAA);
+        assert_eq!(pia.cra(), 0x04);
+        assert_eq!(pia.ddr_b(), 0x55);
+        assert_eq!(pia.crb(), 0x04);
+
+        let _ = pia.write(0xFC, 0x82); // mirror of ORA (0)
+        let _ = pia.write(0x06, 0x14); // mirror of ORB (2)
+        assert_eq!(pia.peek(0x08), 0xD7); // (0x82 & 0xAA) | (0xFF & !0xAA)
+        assert_eq!(pia.read(0x08).0, 0xD7);
+        assert_eq!(pia.peek(0x0A), 0x14);
+        assert_eq!(pia.read(0x0A).0, 0x14);
+        assert_eq!(pia.peek(0x09), 0x04);
+        assert_eq!(pia.peek(0x0B), 0x04);
+    }
+
+    #[test]
+    fn switching_c2_to_output_deasserts_active_irq2_and_ignores_external_edges() {
+        let mut pia = Pia6821::new();
+        // Both ports: Cx2 input, falling edge, IRQx2 enabled, data selected.
+        let _ = pia.write(1, 0x0C);
+        let _ = pia.write(3, 0x0C);
+
+        // Trigger active IRQA2 and IRQB2.
+        assert_eq!(pia.set_ca2(false).irq_a, Some(true));
+        assert_eq!(pia.set_cb2(false).irq_b, Some(true));
+        assert!(pia.irq_a());
+        assert!(pia.irq_b());
+
+        // Switching CA2/CB2 to output mode clears IRQx2 and deasserts IRQA/IRQB.
+        let out_a = pia.write(1, 0x3C);
+        assert_eq!(out_a.irq_a, Some(false));
+        assert_eq!(out_a.ca2, Some(ControlOutput::High));
+        assert!(!pia.irq_a());
+        assert_eq!(pia.cra() & IRQ2_FLAG, 0);
+
+        let out_b = pia.write(3, 0x34);
+        assert_eq!(out_b.irq_b, Some(false));
+        assert_eq!(out_b.cb2, Some(ControlOutput::Low));
+        assert!(!pia.irq_b());
+        assert_eq!(pia.crb() & IRQ2_FLAG, 0);
+
+        // External edges on CA2/CB2 while configured as outputs must not set IRQx2 or change pins.
+        assert!(!pia.set_ca2(true).any());
+        assert!(!pia.set_ca2(false).any());
+        assert!(!pia.set_cb2(true).any());
+        assert!(!pia.set_cb2(false).any());
+        assert_eq!(pia.cra() & IRQ2_FLAG, 0);
+        assert_eq!(pia.crb() & IRQ2_FLAG, 0);
+        assert_eq!(pia.ca2_output(), Some(true));
+        assert_eq!(pia.cb2_output(), Some(false));
+    }
+
+    #[test]
+    fn simultaneous_irq1_and_irq2_masking_and_clearing() {
+        let mut pia = Pia6821::new();
+        // Port A: PRA selected, CA1 falling + IRQ1 enabled, CA2 input falling + IRQ2 enabled.
+        let _ = pia.write(1, 0x0D);
+
+        assert_eq!(pia.set_ca1(false).irq_a, Some(true));
+        // Second IRQ source sets its flag without re-emitting irq_a (already asserted).
+        let out = pia.set_ca2(false);
+        assert_eq!(out.irq_a, None);
+        assert_eq!(pia.cra() & (IRQ1_FLAG | IRQ2_FLAG), IRQ1_FLAG | IRQ2_FLAG);
+
+        // Disabling IRQ1 keeps IRQA asserted because IRQ2 is still enabled and set.
+        assert_eq!(pia.write(1, 0x0C).irq_a, None);
+        assert!(pia.irq_a());
+
+        // Reading PRA clears both flags and deasserts IRQA.
+        let (_, out) = pia.read(0);
+        assert_eq!(out.irq_a, Some(false));
+        assert_eq!(pia.cra() & (IRQ1_FLAG | IRQ2_FLAG), 0);
+        assert!(!pia.irq_a());
+    }
+
+    #[test]
+    fn repeated_ca2_and_cb2_handshake_cycles() {
+        let mut pia = Pia6821::new();
+        // Configure Port A CA2 handshake once (falling CA1, IRQ1 enabled, PRA selected).
+        assert_eq!(pia.write(1, 0x25).ca2, Some(ControlOutput::High));
+
+        for _ in 0..3 {
+            // PRA read clears IRQA1 and drives CA2 low.
+            let (_, out) = pia.read(0);
+            assert_eq!(out.ca2, Some(ControlOutput::Low));
+            assert_eq!(pia.ca2_output(), Some(false));
+            assert!(!pia.irq_a());
+
+            // Return CA1 high (inactive), then pulse low (active) to restore CA2 high.
+            assert!(!pia.set_ca1(true).any());
+            let out = pia.set_ca1(false);
+            assert_eq!(out.ca2, Some(ControlOutput::High));
+            assert_eq!(out.irq_a, Some(true));
+            assert_eq!(pia.ca2_output(), Some(true));
+        }
+
+        // Configure Port B CB2 handshake once (falling CB1, IRQ1 enabled, PRB selected).
+        let _ = pia.write(2, 0xFF); // DDRB = all outputs
+        assert_eq!(pia.write(3, 0x25).cb2, Some(ControlOutput::High));
+
+        for cycle in 0..3u8 {
+            let out = pia.write(2, 0x42);
+            assert_eq!(out.cb2, Some(ControlOutput::Low));
+            assert_eq!(pia.cb2_output(), Some(false));
+            if cycle == 0 {
+                assert_eq!(
+                    out.port_b,
+                    Some(PortOutput {
+                        value: 0x42,
+                        ddr: 0xFF
+                    })
+                );
+            } else {
+                // Rewriting the same byte still triggers CB2 strobe.
+                assert_eq!(out.port_b, None);
+            }
+
+            // Active CB1 edge restores CB2 high and asserts IRQB1.
+            assert!(!pia.set_cb1(true).any());
+            let out = pia.set_cb1(false);
+            assert_eq!(out.cb2, Some(ControlOutput::High));
+            assert_eq!(out.irq_b, Some(true));
+            assert_eq!(pia.cb2_output(), Some(true));
+
+            // While IRQB1 is set, writing ORB leaves CB2 high.
+            assert_eq!(pia.write(2, 0x42).cb2, None);
+            assert_eq!(pia.cb2_output(), Some(true));
+
+            // Reading PRB clears IRQB1 without altering CB2 so next cycle strobes again.
+            let (_, out) = pia.read(2);
+            assert_eq!(out.irq_b, Some(false));
+            assert_eq!(out.cb2, None);
+            assert_eq!(pia.cb2_output(), Some(true));
+        }
+    }
+
+    #[test]
+    fn port_a_external_low_is_preserved_across_reset() {
+        let mut pia = Pia6821::new();
+        pia.set_port_a_external_low(0x0F);
+
+        let _ = pia.reset();
+        let _ = pia.write(0, 0xFF); // DDRA = outputs
+        let _ = pia.write(1, 0x04); // select ORA/PRA
+        let _ = pia.write(0, 0xFF); // drive all outputs high
+        assert_eq!(pia.peek(0), 0xF0);
+    }
+
+    #[test]
+    fn outputs_any_detects_each_field() {
+        assert!(!Outputs::default().any());
+        assert!(
+            Outputs {
+                irq_a: Some(true),
+                ..Outputs::default()
+            }
+            .any()
+        );
+        assert!(
+            Outputs {
+                irq_b: Some(false),
+                ..Outputs::default()
+            }
+            .any()
+        );
+        assert!(
+            Outputs {
+                port_a: Some(PortOutput { value: 0, ddr: 0 }),
+                ..Outputs::default()
+            }
+            .any()
+        );
+        assert!(
+            Outputs {
+                port_b: Some(PortOutput { value: 0, ddr: 0 }),
+                ..Outputs::default()
+            }
+            .any()
+        );
+        assert!(
+            Outputs {
+                ca2: Some(ControlOutput::Low),
+                ..Outputs::default()
+            }
+            .any()
+        );
+        assert!(
+            Outputs {
+                cb2: Some(ControlOutput::PulseLow),
+                ..Outputs::default()
+            }
+            .any()
+        );
     }
 }

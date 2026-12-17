@@ -7,7 +7,7 @@ A `no_std`, CPU-agnostic Rust emulator for the **Motorola MC6821 / MC6820 PIA** 
 - `#![no_std]` with zero default dependencies (compatible with `mc6809-core`, `mc6801-core`, or any 68xx system)
 - Side-effect-free `peek` alongside `read`, `write`, and `reset`
 - Strict change-detected `Outputs` returned from mutating operations (`#[must_use]`, `Copy`, `Eq`)
-- Direct `const fn` inspection getters for all pin and interrupt states
+- Direct `const fn` getters for output levels, registers, and interrupt states
 - Optional `mc68xx-bus` feature providing `PiaDevice`, an `mc68xx_bus::BusDevice` adapter with configurable `BusSignals` routing
 
 ## Register Map (`RS1:RS0`)
@@ -23,8 +23,15 @@ A `no_std`, CPU-agnostic Rust emulator for the **Motorola MC6821 / MC6820 PIA** 
 
 ## Quick Start
 
+Add the standalone PIA to your `Cargo.toml`.
+
+```toml
+[dependencies]
+mc6821-pia = "0.1"
+```
+
 ```rust
-use mc6821_pia::{ControlOutput, Pia6821, PortOutput};
+use mc6821_pia::{Pia6821, PortOutput};
 
 let mut pia = Pia6821::new();
 
@@ -52,18 +59,38 @@ assert_eq!(val, 0xA5);
 
 ## Optional `mc68xx-bus` Integration
 
-Enable the `mc68xx-bus` feature to mount a PIA directly on an `mc68xx_bus::MemoryMap`:
+To use the adapter, enable the `mc68xx-bus` feature and add the bus crate
+as a direct dependency. The bus requires `std`.
+
+```toml
+[dependencies]
+mc6821-pia = { version = "0.1", features = ["mc68xx-bus"] }
+mc68xx-bus = "0.1"
+```
+
+This example maps the PIA at `0x8000..=0x8003`, routes IRQA to IRQ and IRQB
+to FIRQ, and shows how a Port A data read clears a pending interrupt.
 
 ```rust
-use mc68xx_bus::MemoryMapBuilder;
-use mc68xx_bus::BusSignals;
 use mc6821_pia::PiaDevice;
+use mc68xx_bus::{BusError, BusSignals, MemoryMapBuilder};
 
-let mut builder = MemoryMapBuilder::new();
-let pia_id = builder.device(
-    0x8000..=0x8003,
-    PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ),
-)?;
+fn main() -> Result<(), BusError> {
+    let mut builder = MemoryMapBuilder::new();
+    let pia_id = builder.device(
+        0x8000..=0x8003,
+        PiaDevice::new(BusSignals::IRQ, BusSignals::FIRQ),
+    )?;
+    let mut bus = builder.build();
+
+    bus.write(0x8001, 0x05); // Select PRA and enable falling-edge CA1 interrupts.
+    let _ = bus.device_mut(pia_id).pia_mut().set_ca1(false);
+    assert_eq!(bus.tick_devices(0), BusSignals::IRQ);
+
+    let _ = bus.read(0x8000);
+    assert_eq!(bus.tick_devices(0), BusSignals::EMPTY);
+    Ok(())
+}
 ```
 
 ## License
