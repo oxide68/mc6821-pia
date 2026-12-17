@@ -9,7 +9,7 @@ categories = ["emulators", "embedded", "no-std"]
 readme = "README.md"
 repository = "https://github.com/oxide68/mc6821-pia"
 documentation = "https://docs.rs/mc6821-pia"
-include = ["/src", "/tests", "/LICENSE", "/README.md"]
+include = ["/src", "/tests", "/LICENSE", "/NOTICE", "/README.md"]
 
 [package.metadata.docs.rs]
 all-features = true
