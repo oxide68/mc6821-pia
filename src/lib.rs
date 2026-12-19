@@ -110,6 +110,36 @@ pub struct PortOutput {
     pub ddr: u8,
 }
 
+impl PortOutput {
+    /// Mask of pins actively driven high. Excludes Port A input pull-ups.
+    #[inline]
+    #[must_use]
+    pub const fn driven_high(self) -> u8 {
+        self.value & self.ddr
+    }
+
+    /// Mask of pins actively driven low. Excludes high-impedance Port B inputs.
+    #[inline]
+    #[must_use]
+    pub const fn driven_low(self) -> u8 {
+        !self.value & self.ddr
+    }
+
+    /// Mask of pins configured as outputs.
+    #[inline]
+    #[must_use]
+    pub const fn output_mask(self) -> u8 {
+        self.ddr
+    }
+
+    /// Mask of pins configured as inputs, regardless of their logic levels.
+    #[inline]
+    #[must_use]
+    pub const fn input_mask(self) -> u8 {
+        !self.ddr
+    }
+}
+
 /// Observable change on a `CA2` or `CB2` control pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlOutput {
@@ -885,6 +915,37 @@ mod tests {
         pia.set_port_b_input(0x05);
         assert_eq!(pia.peek(2), 0xC5);
         assert_eq!(pia.read(2), (0xC5, Outputs::default()));
+    }
+
+    #[test]
+    fn drive_masks_exclude_pulled_up_and_high_impedance_inputs() {
+        let mut pia = Pia6821::new();
+        let _ = pia.write(0, 0xF0);
+        let _ = pia.write(2, 0xF0);
+        let _ = pia.write(1, 0x04);
+        let _ = pia.write(3, 0x04);
+        let a = pia.write(0, 0xA5).port_a.unwrap();
+        let b = pia.write(2, 0xA5).port_b.unwrap();
+
+        assert_eq!((a.value, b.value), (0xAF, 0xA0));
+        for port in [a, b] {
+            assert_eq!(port.driven_high(), 0xA0);
+            assert_eq!(port.driven_low(), 0x50);
+            assert_eq!(port.output_mask(), 0xF0);
+            assert_eq!(port.input_mask(), 0x0F);
+        }
+
+        // Releasing the last outputs must clear both drive masks on each port.
+        let _ = pia.write(1, 0);
+        let _ = pia.write(3, 0);
+        let a = pia.write(0, 0).port_a.unwrap();
+        let b = pia.write(2, 0).port_b.unwrap();
+        for port in [a, b] {
+            assert_eq!(port.driven_high(), 0);
+            assert_eq!(port.driven_low(), 0);
+            assert_eq!(port.output_mask(), 0);
+            assert_eq!(port.input_mask(), 0xFF);
+        }
     }
 
     #[test]

@@ -45,6 +45,13 @@ let _ = pia.write(1, 0x04); // select PRA/ORA
 let out = pia.write(0, 0xA0);
 assert_eq!(out.port_a, Some(PortOutput { value: 0xAF, ddr: 0xF0 }));
 
+// Only actively driven pins contribute to the high and low masks.
+let pins = pia.port_a_output();
+assert_eq!(pins.driven_high(), 0xA0);
+assert_eq!(pins.driven_low(), 0x50);
+assert_eq!(pins.output_mask(), 0xF0);
+assert_eq!(pins.input_mask(), 0x0F);
+
 // External peripheral drives lower nibble low/high.
 pia.set_port_a_input(0x05);
 let (val, _) = pia.read(0);
